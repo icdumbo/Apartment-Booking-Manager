@@ -1,0 +1,26 @@
+name: First commercial AAB checks
+on:
+  push:
+    branches: [codex/commercial-first-aab]
+permissions:
+  contents: read
+jobs:
+  commercial-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Explicit trial, session preservation and simulated Billing
+        run: node --test tests/explicit-trial.test.js tests/native-auth.test.js tests/play-purchases.test.js tests/account-calendar-refresh.test.js tests/access.test.js
+      - run: npx playwright install --with-deps chromium
+      - name: Trial consent, expiry in open editor, exports and native account UI
+        run: npx playwright test checks/commercial-release.spec.mjs checks/native-auth.spec.mjs --workers=1
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: first-aab-regression-failures
+          path: test-results/
