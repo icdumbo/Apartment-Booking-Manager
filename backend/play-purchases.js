@@ -27,7 +27,10 @@ export function createPlayApi({serviceAccount,fetchImpl=fetch,clock=Date.now}){
   const url='https://androidpublisher.googleapis.com/androidpublisher/v3/applications/'+PLAY_PACKAGE+'/purchases/products/'+encodeURIComponent(product)+'/tokens/'+encodeURIComponent(token)+(ack?':acknowledge':'');
   const response=await fetchImpl(url,{method:ack?'POST':'GET',headers:{Authorization:'Bearer '+await accessToken(),...(ack?{'Content-Type':'application/json'}:{})},...(ack?{body:'{}'}:{}),redirect:'error',signal:AbortSignal.timeout(10000)});
   if(!ack&&[404,410].includes(response.status))return null;
-  if(!response.ok)throw unavailable();return ack?true:await response.json();
+  if(!response.ok)throw unavailable();if(ack)return true;
+  const receipt=await response.json();
+  if(receipt===null)throw unavailable(); // null is reserved for definitive HTTP absence.
+  return receipt;
  }catch{throw unavailable();}}
  return {get:(product,token)=>request(product,token),acknowledge:(product,token)=>request(product,token,true)};
 }
@@ -36,7 +39,15 @@ export function createPlayPurchases({api,repository,vault,productId,allowTestPur
  async function validate(subject,token,{restoring=false}={}){
   if(typeof token!=='string'||token.length<1||token.length>4096||/[\s\x00-\x1f]/.test(token))throw rejected();
   const hash=createHash('sha256').update(token).digest('hex'),purchase=await api.get(productId,token);
-  if(!purchase||purchase.purchaseState!==0){if(restoring)await repository.revoke(hash,subject);throw rejected();}
+  if(purchase===null||purchase?.purchaseState===1){
+   if(restoring)await repository.revoke(hash,subject);
+   throw rejected();
+  }
+  // Pending is not a refund. Keep the receipt available for later verification.
+  if(purchase?.purchaseState===2)throw rejected();
+  if(purchase?.purchaseState!==0)throw unavailable();
+  if((purchase.productId!==undefined&&purchase.productId!==productId)||
+     (purchase.purchaseToken!==undefined&&purchase.purchaseToken!==token))throw rejected();
   if(purchase.obfuscatedExternalAccountId!==purchaseAccount(subject)||purchase.consumptionState!==0||(purchase.quantity??1)!==1||(!allowTestPurchases&&purchase.purchaseType===0)||![0,1].includes(purchase.acknowledgementState))throw rejected();
   // Reserve ownership atomically before acknowledging. A receipt cannot move accounts.
   await repository.reserve({hash,subject,productId,encryptedToken:vault.seal(token,subject)});

@@ -38,8 +38,10 @@ export function createWorker({makeVerifier=createFirebaseVerifier,makeSigner=pro
    if(!env.DB||typeof apiKey!=='string'||!apiKey)throw Error('Missing server configuration');
    const repository=createD1Repository(env.DB,{allowNewTrials:env.NEW_TRIALS_ENABLED==='true'});
    const verifyIdToken=makeVerifier({apiKey,resolveKey,clock,readIdentityPolicy:repository.readIdentityPolicy});
-   const purchases=env.PLAY_PRODUCT_ID?createPlayPurchases({api:createPlayApi({serviceAccount:env.PLAY_SERVICE_ACCOUNT_JSON,clock}),repository:createPlayRepository(env.DB),vault:createTokenVault(env.PLAY_TOKEN_ENCRYPTION_KEY),productId:env.PLAY_PRODUCT_ID,allowTestPurchases:env.PLAY_TEST_PURCHASES_ENABLED==='true',clock}):null;
+   // Resolve Play only after authentication and the independent owner grant.
+   const getPurchases=()=>env.PLAY_PRODUCT_ID?createPlayPurchases({api:createPlayApi({serviceAccount:env.PLAY_SERVICE_ACCOUNT_JSON,clock}),repository:createPlayRepository(env.DB),vault:createTokenVault(env.PLAY_TOKEN_ENCRYPTION_KEY),productId:env.PLAY_PRODUCT_ID,allowTestPurchases:env.PLAY_TEST_PURCHASES_ENABLED==='true',clock}):null;
    if(path==='/purchase'){
+    const purchases=getPurchases();
     if(!purchases)return reply(503,{error:'verificationUnavailable'});
     const result=await createPurchaseHandler({verifyIdToken,purchases,signProof:makeSigner(env.ACCESS_PRIVATE_KEY),clock})({method:'POST',authorization:request.headers.get('Authorization'),body});
     return reply(result.status,result.body);
@@ -47,7 +49,7 @@ export function createWorker({makeVerifier=createFirebaseVerifier,makeSigner=pro
    const handle=createTrialHandler({clock,verifyIdToken,
     readOwnerSubject:async()=>env.OWNER_SUBJECT||null,
     // Legacy/manual purchase flags are not proof of a Google Play transaction.
-    readVerifiedPurchase:subject=>purchases?purchases.readVerifiedPurchase(subject):null,
+    readVerifiedPurchase:subject=>getPurchases()?.readVerifiedPurchase(subject)??null,
     readGift:subject=>repository.readLicense(subject,'ADMIN_GIFT'),
     trialRepository:repository.trialRepository,signProof:makeSigner(env.ACCESS_PRIVATE_KEY)});
    const result=await handle({method:'POST',authorization:request.headers.get('Authorization'),body});

@@ -85,3 +85,33 @@ test('restore recognizes only a native-verified purchased entitlement when Play 
 test('definitively missing/refunded receipt is revoked without acknowledging again; outage never impersonates a refund',async()=>{
  const f=await fixture();try{await f.service.verifyPurchase(uid,'fixture-receipt');f.outage(true);await assert.rejects(f.service.readVerifiedPurchase(uid));assert.equal(f.sql.prepare('SELECT status FROM play_purchases').get().status,'active');f.outage(false);f.setPurchase(null);assert.equal(await f.service.readVerifiedPurchase(uid),null);assert.equal(f.sql.prepare('SELECT status FROM play_purchases').get().status,'revoked');assert.equal(f.acknowledged(),1);assert.equal(await f.service.readVerifiedPurchase(uid),null);}finally{f.sql.close();}
 });
+
+test('pending and malformed restores grant nothing and preserve the receipt for retry',async()=>{
+ const f=await fixture();
+ try{
+  await f.service.verifyPurchase(uid,'fixture-receipt');
+  const valid=f.getPurchase();
+  for(const purchaseState of [undefined,99,'0']){
+   f.setPurchase({...valid,purchaseState});
+   await assert.rejects(f.service.readVerifiedPurchase(uid),{status:503});
+  }
+  f.setPurchase({...valid,purchaseState:2});
+  assert.equal(await f.service.readVerifiedPurchase(uid),null);
+  f.setPurchase(valid);
+  assert.equal((await f.service.readVerifiedPurchase(uid)).permanent,true);
+  assert.equal(f.acknowledged(),1);
+ }finally{f.sql.close();}
+});
+
+test('conflicting product or receipt identifiers are rejected before acknowledgement',async()=>{
+ const f=await fixture();
+ try{
+  const valid=f.getPurchase();
+  for(const change of [{productId:'another'},{purchaseToken:'another'}]){
+   f.setPurchase({...valid,...change});
+   await assert.rejects(f.service.verifyPurchase(uid,'fixture-receipt'),{status:409});
+  }
+  assert.equal(f.acknowledged(),0);
+  assert.deepEqual(await f.repository.list(uid),[]);
+ }finally{f.sql.close();}
+});

@@ -151,3 +151,16 @@ test('deployed Firebase secret and legacy alias verify BASIC; missing/conflictin
  }
  assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM trials WHERE subject='disabled-config-test'").first('n'),0);
 });
+
+test('broken Play configuration cannot block the authenticated owner or grant another account access',async()=>{
+ const worker=createWorker({makeVerifier:()=>async uid=>({...claims,uid,sub:uid})});
+ const env={DB:db,FIREBASE_API_KEY:'fixture',ACCESS_PRIVATE_KEY:pem,OWNER_SUBJECT:'fixture-owner',PLAY_PRODUCT_ID:'fixture',PLAY_TOKEN_ENCRYPTION_KEY:'invalid'};
+ const verifyAccess=uid=>worker.fetch(new Request('https://fixture.invalid/access',{
+  method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+uid},
+  body:JSON.stringify({action:'verify',nonce})
+ }),env);
+ const owner=decode((await (await verifyAccess('fixture-owner')).json()).proof);
+ assert.equal(owner.source,'OWNER_GRANT');
+ assert.equal(owner.expiresAt,null);
+ assert.equal((await verifyAccess('another-user')).status,503);
+});
