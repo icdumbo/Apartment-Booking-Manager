@@ -1,0 +1,18 @@
+{
+  "name": "abm-trial-premium-test",
+  "main": "trial-premium-test-worker.js",
+  "compatibility_date": "2026-10-22",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "FIREBASE_PROJECT_ID": "abm-security-test-abea5",
+    "NEW_TRIALS_ENABLED": "true"
+  },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "abm-security-test-d1",
+    "database_id": "42fb77bc-04e7-44f9-85c4-5134e0d88b85"
+  }],
+  "observability": {"enabled": false}
+}
