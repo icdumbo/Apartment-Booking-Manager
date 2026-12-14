@@ -86,3 +86,63 @@ test('explicit trial only in local in-memory DB',async()=>{
  assert.equal(await signedState({ACCES_PRIVATE_KEY:pem},{action:'startTrial'}),'TRIAL');
  assert.equal(await signedState({ACCESS_PRIVATE_KEY:pem}),'TRIAL');
 });
+
+// Verify the same RSA signature + exact binding checks used by the Android client.
+// Keep expectations independent of the signer and use ONE ephemeral key on purpose.
+const commercialClient={issuer:'apartment-booking-manage-2d218',audience:'ro.icdapps.apartmentbookingmanager'};
+const testClient={issuer:'abm-security-test-abea5',audience:'ro.icdapps.apartmentbookingmanager.test'};
+function accepts(token,expected){
+ const [body,sig]=token.split('.');
+ if(!verify('RSA-SHA256',Buffer.from(body),proof.publicKey,Buffer.from(sig,'base64url')))return false;
+ const claims=JSON.parse(Buffer.from(body,'base64url'));
+ return claims.version===1 && claims.subject==='fixture' &&
+  claims.issuer===expected.issuer && claims.audience===expected.audience;
+}
+
+test('TRIAL and PREMIUM proofs cannot cross environments even under the same RSA key',async()=>{
+ const {createProofSigner}=await import('../proof.js');
+ const signCommercial=createProofSigner(pem);
+ for(const owner of [false,true]){
+  const res=await post({ACCES_PRIVATE_KEY:pem,...(owner?{OWNER_SUBJECT:'fixture'}:{})},
+   {action:owner?'verify':'startTrial'});
+  assert.equal(res.status,200);
+  const {proof:token}=await res.json();
+  const claims=JSON.parse(Buffer.from(token.split('.')[0],'base64url'));
+  assert.equal(claims.state,owner?'PREMIUM':'TRIAL');
+  const commercial=signCommercial(claims); // incoming IDs must be overwritten
+  assert.ok(accepts(token,testClient));
+  assert.ok(!accepts(token,commercialClient));
+  assert.ok(accepts(commercial,commercialClient));
+  assert.ok(!accepts(commercial,testClient));
+  for(const field of ['issuer','audience']){
+   assert.ok(!accepts(token,{...testClient,[field]:commercialClient[field]}));
+   assert.ok(!accepts(commercial,{...commercialClient,[field]:testClient[field]}));
+  }
+ }
+});
+
+test('missing, mixed or commercial proof bindings fail before trial enrollment',async()=>{
+ for(const [name,value] of [['PROOF_ISSUER',commercialClient.issuer],['PROOF_AUDIENCE',commercialClient.audience]]){
+  for(const wrong of [undefined,'',value,'unexpected']){
+   const res=await post({ACCESS_PRIVATE_KEY:pem,[name]:wrong},{action:'startTrial'});
+   assert.equal(res.status,503);
+  }
+ }
+});
+
+test('key matching a blocked public SPKI cannot sign',async()=>{
+ const {createHash}=await import('node:crypto');
+ const {createProofSigner}=await import('../proof.js');
+ const spki=proof.publicKey.export({format:'der',type:'spki'});
+ const blockedSpkiSha256=createHash('sha256').update(spki).digest('hex');
+ assert.throws(()=>createProofSigner(pem,{...testClient,blockedSpkiSha256}),/Invalid signing configuration/);
+});
+
+test('test worker guard tracks the public pin bundled with commercial Android',async()=>{
+ const {createHash}=await import('node:crypto');
+ const xml=await read('../android/app/src/main/res/values/access_config.xml');
+ const pin=xml.match(/name="access_public_key_spki"[^>]*>([^<]+)</)[1];
+ const fingerprint=createHash('sha256').update(Buffer.from(pin,'base64')).digest('hex');
+ const source=await read('trial-premium-test-worker.js');
+ assert.ok(source.includes("const blockedSpkiSha256 = '"+fingerprint+"'"));
+});
